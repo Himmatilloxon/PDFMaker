@@ -64,6 +64,26 @@ python convert.py report.docx appendix.pdf scan.jpg -o out.pdf --dpi 200 --quali
 
 `--quality 0` writes lossless PNG pages.
 
+## Phone app
+
+**[Open PDF Maker on your phone](https://himmatilloxon.github.io/PDFMaker/app/)**. It runs in the browser, so nothing is installed. Use your browser's **Add to Home screen** to get an app icon.
+
+It does the same job as the Windows app with fewer settings: PDFs and photos become an image-only PDF; pages can be reordered, rotated and deleted; stamps can be moved, resized and rotated, and each one remembers its real size; photos of signatures get their paper background removed when you add them. Files never leave the phone. Stamps are kept in the browser on that phone.
+
+Word files: tap **Continue with Google**. The file is copied to your own Google Drive, converted to PDF there, and the copy is deleted right away. The app can only see files it created itself (the `drive.file` permission). Without Google, open the file in the Word app, choose **⋯ → Print → Save as PDF**, and add that PDF.
+
+Not in the phone version: brightness, contrast, crop, background whitening, watermark, the automatic stamp, stamp folders, lossless output, and TIFF scans.
+
+### Turning on Word conversion (once, by the site owner)
+
+1. Open [Google Cloud Console](https://console.cloud.google.com/), create a project, and enable the **Google Drive API**.
+2. **Google Auth Platform → Branding**: app name `PDF Maker`, your email. **Audience**: External. **Data access**: add the scope `.../auth/drive.file`.
+3. **Clients → Create client → Web application**. Authorised JavaScript origins: `https://himmatilloxon.github.io` (add `http://localhost:8765` for testing).
+4. Put the client ID into `GOOGLE_CLIENT_ID` at the top of `docs/app/app.js`.
+5. While the app is in **Testing**, only the test users you list can sign in. Click **Publish app** to open it to everyone.
+
+Run the engine check with `node docs/app/core.test.mjs`. Preview locally with `python -m http.server 8765 -d docs` and open `http://localhost:8765/app/`.
+
 ## How it is made
 
 Two Python files:
