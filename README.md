@@ -77,9 +77,9 @@ Not in the phone version: brightness, contrast, crop, background whitening, wate
 ### Turning on Word conversion (once, by the site owner)
 
 1. Open [Google Cloud Console](https://console.cloud.google.com/), create a project, and enable the **Google Drive API**.
-2. **Google Auth Platform → Branding**: app name `PDF Maker`, your email. **Audience**: External. **Data access**: add the scope `.../auth/drive.file`.
+2. **Google Auth Platform → Branding**: app name `PDF Maker`, your email, home page `https://himmatilloxon.github.io/PDFMaker/`, privacy policy `https://himmatilloxon.github.io/PDFMaker/privacy.html`, authorised domain `himmatilloxon.github.io`. **Audience**: External. **Data access**: add the scope `.../auth/drive.file`.
 3. **Clients → Create client → Web application**. Authorised JavaScript origins: `https://himmatilloxon.github.io` (add `http://localhost:8765` for testing).
-4. Put the client ID into `GOOGLE_CLIENT_ID` at the top of `docs/app/app.js`.
+4. Put the client ID into `GOOGLE_CLIENT_ID` at the top of `docs/app/app.js` (done: project `pdf-maker-518208`).
 5. While the app is in **Testing**, only the test users you list can sign in. Click **Publish app** to open it to everyone.
 
 Run the engine check with `node docs/app/core.test.mjs`. Preview locally with `python -m http.server 8765 -d docs` and open `http://localhost:8765/app/`.

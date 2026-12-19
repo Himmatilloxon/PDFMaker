@@ -6,7 +6,7 @@ pdfjs.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@6
 
 // OAuth client ID ("Web application") from Google Cloud, with this site as an authorised JavaScript origin.
 // Empty: Word files get the Word-app tip instead. Setup steps: README, "Phone app".
-const GOOGLE_CLIENT_ID = "";
+const GOOGLE_CLIENT_ID = "544967851279-h8dagtechn17vnnb1chrmbn2tkre00qd.apps.googleusercontent.com";
 const WORD_TYPES = { docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   doc: "application/msword", rtf: "application/rtf", odt: "application/vnd.oasis.opendocument.text" };
 const HANDLE = 28, ARM = 34, MARGIN = 20; // touch-sized handles, CSS px
