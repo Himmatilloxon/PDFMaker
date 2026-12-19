@@ -14,8 +14,8 @@ Turn Word documents, PDFs and images into a **flattened PDF**: every page is a p
 - **Image adjustments**: colour, grayscale or black-and-white; brightness; contrast; crop edges.
 - **Clean page background**: turns grey, yellow or shadowed paper white. Useful for scans and phone photos of documents.
 - **Watermark and automatic stamp**: diagonal text and/or an image such as a logo, put in the same place on every page.
-- **Stamps placed by hand**: drop a seal or signature on any page, drag it where you want and resize it. Each page keeps its own stamps.
-- **Stamp library**: your stamp images are kept in `Documents\PDFMaker Stamps`, one folder per type (for example `Signatures`, `Seals`). Each stamp remembers the size you last used.
+- **Stamps placed by hand**: drop a seal or signature on any page, drag it where you want, resize it and rotate it to any angle. Each page keeps its own stamps.
+- **Stamp library**: your stamp images are kept in `Documents\PDFMaker Stamps`, one folder per type (for example `Signatures`, `Seals`). Each stamp remembers the size you last used as a real size, so it comes out the same on A4, Letter, A3, landscape pages and photos.
 - **Live preview** of every setting before you save.
 
 ## How to use
@@ -30,9 +30,11 @@ Turn Word documents, PDFs and images into a **flattened PDF**: every page is a p
 ### Placing stamps by hand
 
 1. Open the **Stamps** tab. Pick a folder, or create one with **New folder**.
-2. Click **Add images…** to copy your stamp images into that folder. PNG files with a transparent background look best.
+2. Click **Add images…** to copy your stamp images into that folder. PNG files with a transparent background look best. For a photo or scan of a signature on paper, select it and click **Remove background**: a transparent copy is added next to the original.
 3. Select the page you want, then drag a stamp from the list onto it, or double-click the stamp.
-4. Drag the stamp to move it. Drag the round corner handle, or use the mouse wheel, to resize it. Arrow keys nudge it; `+` and `-` resize it; `Del` removes it.
+4. Drag the stamp to move it. Drag the round corner handle, or use the mouse wheel, to resize it. Drag the round handle above it to rotate it (hold Shift to snap to 15°), or press `[` and `]` to turn it 1° at a time (Shift: 15°). The angle is shown in the status bar. Arrow keys nudge it; `+` and `-` resize it; `Del` removes it.
+
+**Quick stamp:** to use a signature photo once without adding it to the library, hold `Ctrl` and drag the image file onto the page. Its paper background is removed and it is placed where you drop it. Quick stamps share one remembered size.
 
 Hand-placed stamps keep their own colours even when the page is set to grayscale or black-and-white. To rename, move or delete stamps in the library, click **Open folder** and do it in Explorer, then click **Refresh**.
 

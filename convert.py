@@ -45,6 +45,7 @@ class Stamp:
     x: float  # left edge / page width
     y: float  # top edge / page height
     w: float  # width / page width
+    angle: float = 0  # clockwise degrees, around the stamp's centre
 
 
 @dataclass
@@ -96,11 +97,16 @@ def release(in_use: set):
             _docs.pop(key).close()
 
 
-def word_to_pdf(path: Path) -> Path:
-    """Convert with Microsoft Word (best fidelity); fall back to LibreOffice."""
+def scratch_dir() -> Path:
+    """A new folder that is deleted when the program exits."""
     global _tmp
     _tmp = _tmp or tempfile.mkdtemp(prefix="flatpdf_")
-    out_dir = Path(tempfile.mkdtemp(dir=_tmp))
+    return Path(tempfile.mkdtemp(dir=_tmp))
+
+
+def word_to_pdf(path: Path) -> Path:
+    """Convert with Microsoft Word (best fidelity); fall back to LibreOffice."""
+    out_dir = scratch_dir()
     out = out_dir / (path.stem + ".pdf")
     try:
         import pythoncom
@@ -213,13 +219,14 @@ def render(page: Page, dpi: int) -> Image.Image:
     return img
 
 
-def clean_background(img: Image.Image) -> Image.Image:
+def clean_background(img: Image.Image, detail: int = 400) -> Image.Image:
     """Turn grey / yellow / shadowed paper into white.
 
     Estimates the paper colour around every pixel (brightest nearby value,
-    blurred) and divides it out, so uneven lighting flattens to white.
+    blurred) and divides it out, so uneven lighting flattens to white. Ink areas thicker than
+    about 4/detail of the width read as paper; a lower detail keeps bold strokes solid.
     """
-    small = img.resize((400, max(1, round(400 * img.height / img.width))), Image.BILINEAR)
+    small = img.resize((detail, max(1, round(detail * img.height / img.width))), Image.BILINEAR)
     paper = small.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.GaussianBlur(4))
     paper = paper.resize(img.size, Image.BILINEAR)
     k = 255 * 255 / 235  # push near-white to white
@@ -290,12 +297,37 @@ def process(img: Image.Image, s: Settings, stamps=()) -> Image.Image:
         for st in stamps:
             im = Image.open(st.path).convert("RGBA")
             w = max(1, round(img.width * st.w))
-            im = im.resize((w, max(1, round(im.height * w / im.width))), Image.LANCZOS)
-            # Clamp: rotating or cropping after placing can push a stamp past the edge.
-            x = min(max(round(st.x * img.width), 0), max(img.width - im.width, 0))
-            y = min(max(round(st.y * img.height), 0), max(img.height - im.height, 0))
+            h = max(1, round(im.height * w / im.width))
+            im = im.resize((w, h), Image.LANCZOS)
+            if st.angle % 360:
+                im = im.rotate(-st.angle, expand=True, resample=Image.BICUBIC)
+            # Rotate about the box centre; clamp, since rotating or cropping the page can push it past the edge.
+            x = min(max(round(st.x * img.width + (w - im.width) / 2), 0), max(img.width - im.width, 0))
+            y = min(max(round(st.y * img.height + (h - im.height) / 2), 0), max(img.height - im.height, 0))
             img.paste(im, (x, y), im)
     return img
+
+
+def remove_background(img: Image.Image) -> Image.Image:
+    """Make the paper behind a scanned or photographed signature/stamp transparent."""
+    img = img.convert("RGBA")
+    img.thumbnail((2000, 2000), Image.LANCZOS)  # plenty for a stamp; keeps big phone photos fast
+    white = Image.new("RGB", img.size, "white")
+    white.paste(img, mask=img.getchannel("A"))
+    ink = clean_background(white, detail=100)  # stamps have thick strokes and filled areas
+    # Paper is now white: lighter pixels fade out, so pen edges stay smooth.
+    ink.putalpha(ink.convert("L").point(lambda v: 0 if v >= 235 else min(255, (235 - v) * 3)))
+    return ink
+
+
+def page_box(page: Page, w: float, h: float):
+    """Output sheet size and image rectangle, in points, for a page image of w x h points."""
+    if not page.is_image:
+        return w, h, pymupdf.Rect(0, 0, w, h)
+    pw, ph = A4 if h >= w else A4[::-1]  # photos have no paper size: centre them on an A4 sheet
+    k = min(pw / w, ph / h)
+    w, h = w * k, h * k
+    return pw, ph, pymupdf.Rect((pw - w) / 2, (ph - h) / 2, (pw + w) / 2, (ph + h) / 2)
 
 
 def build(pages: list[Page], s: Settings, out_path: Path, progress=lambda i, n: None):
@@ -329,14 +361,7 @@ def _write_pages(out, pages, s, progress):
             img.save(buf, "JPEG", quality=s.quality)
         else:
             img.save(buf, "PNG")
-        w, h = img.width * 72 / s.dpi, img.height * 72 / s.dpi
-        if page.is_image:  # photos have no paper size: centre them on an A4 sheet
-            pw, ph = A4 if h >= w else A4[::-1]
-            k = min(pw / w, ph / h)
-            w, h = w * k, h * k
-            rect = pymupdf.Rect((pw - w) / 2, (ph - h) / 2, (pw + w) / 2, (ph + h) / 2)
-        else:
-            pw, ph, rect = w, h, pymupdf.Rect(0, 0, w, h)
+        pw, ph, rect = page_box(page, img.width * 72 / s.dpi, img.height * 72 / s.dpi)
         out.new_page(width=pw, height=ph).insert_image(rect, stream=buf.getvalue())
     progress(len(pages), len(pages))
 
