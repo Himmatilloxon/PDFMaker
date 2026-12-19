@@ -64,6 +64,18 @@ with tempfile.TemporaryDirectory() as tmp:
     img = core.process(Image.new("RGB", (1000, 1400), "white"), core.Settings(), [edge])
     assert img.getpixel((999, 1399)) == (200, 0, 0) and img.getpixel((799, 1399)) == (255, 255, 255)
 
+    # a rotated stamp turns about its centre: the 200x80 box at (500,700) becomes 80x200 around (600,740)
+    turned = core.Stamp(str(tmp / "stamp.png"), 0.5, 0.5, 0.2, angle=90)
+    img = core.process(Image.new("RGB", (1000, 1400), "white"), core.Settings(), [turned])
+    assert img.getpixel((600, 650)) == (200, 0, 0) and img.getpixel((600, 830)) == (200, 0, 0)
+    assert img.getpixel((660, 740)) == (255, 255, 255) and img.getpixel((520, 740)) == (255, 255, 255)
+
+    # background remover: grey paper turns transparent, blue ink stays opaque
+    sig = Image.new("RGB", (600, 300), (190, 185, 170))
+    sig.paste((20, 40, 160), (100, 140, 500, 150))
+    clear = core.remove_background(sig)
+    assert clear.mode == "RGBA" and clear.getpixel((50, 50))[3] == 0 and clear.getpixel((300, 145))[3] == 255
+
     try:
         core.build(pages, core.Settings(), tmp / "in.pdf")
         raise AssertionError("overwriting an input must be refused")

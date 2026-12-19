@@ -5,11 +5,14 @@ import shutil
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSize, QSizeF, QStandardPaths, Qt, QThread, QTimer, QUrl, Signal
+import math
+
+from PySide6.QtCore import QPointF, QRectF, QSize, QSizeF, QStandardPaths, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QAction, QColor, QDesktopServices, QIcon, QImage, QKeySequence, QPainter,
-    QPalette, QPen, QPixmap,
+    QPalette, QPen, QPixmap, QTransform,
 )
+from PIL import Image
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
     QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -32,7 +35,9 @@ MODES = {"Color": "color", "Grayscale": "gray", "Black and white": "bw"}
 THUMB_DPI, PREVIEW_DPI = 20, 110
 STAMP_DIR = None  # None = Documents\PDFMaker Stamps; tests point it at a temp folder
 EMPTY_MESSAGE = "Drop Word, PDF or image files here\n\nor click  Add files"
-STAMP_HINT = "Stamp: drag to move · corner handle or mouse wheel to resize · arrow keys nudge · Del removes"
+QUICK_KEY = "(quick stamp)"  # sizes.json entry shared by all Ctrl-dropped stamps
+STAMP_HINT = ("Stamp: drag to move · corner handle or wheel resizes · top handle or [ ] rotates (Shift: 15°)"
+              " · arrow keys nudge · Del removes")
 
 BG, PANEL, CARD, LINE, TEXT, MUTED, ACCENT, ACCENT_HI = (
     "#12141a", "#191c24", "#20242e", "#2e3442", "#e9ebf2", "#98a1b3", "#7c5cff", "#9a82ff")
@@ -166,7 +171,8 @@ class PageList(QListWidget):
 class StampLibrary(QGroupBox):
     """Stamp images kept in Documents\\PDFMaker Stamps, one sub-folder per category.
 
-    sizes.json in that folder remembers the last size each stamp was used at.
+    sizes.json in that folder remembers the last width each stamp was used at, in points
+    (1/72 inch), so a signature comes out the same real size on A4, Letter, A3 or a photo.
     """
 
     place = Signal(str)  # path of the stamp to put on the current page
@@ -211,7 +217,11 @@ class StampLibrary(QGroupBox):
         layout = QVBoxLayout(self)
         layout.addLayout(top)
         layout.addWidget(self.stamps, 1)
-        layout.addWidget(button("Place on page", self.place_current, "Put the selected stamp on the page you are viewing", "accent"))
+        actions = QHBoxLayout()
+        actions.addWidget(button("Place on page", self.place_current, "Put the selected stamp on the page you are viewing", "accent"), 1)
+        actions.addWidget(button("Remove background", self.remove_background,
+                                 "Save a copy of the selected stamp with its paper made transparent"))
+        layout.addLayout(actions)
         layout.addLayout(bottom)
         self.reload_folders()
 
@@ -269,24 +279,47 @@ class StampLibrary(QGroupBox):
         if item:
             self.place.emit(item.data(Qt.ItemDataRole.UserRole))
 
+    def remove_background(self):
+        item = self.stamps.currentItem()
+        if not item:
+            return
+        src = Path(item.data(Qt.ItemDataRole.UserRole))
+        target, n = src.with_name(f"{src.stem} (no background).png"), 2
+        while target.exists():  # keep the original and any earlier copy
+            target, n = src.with_name(f"{src.stem} (no background) {n}.png"), n + 1
+        try:
+            with Image.open(src) as im:
+                core.remove_background(im).save(target)
+        except Exception as e:
+            QMessageBox.warning(self, "PDF Maker", f"Could not remove the background:\n{e}")
+            return
+        self.reload_stamps()
+        self.stamps.setCurrentRow(next(i for i in range(self.stamps.count())
+                                       if self.stamps.item(i).data(Qt.ItemDataRole.UserRole) == str(target)))
+
     def key(self, path) -> str:
-        return Path(path).relative_to(self.root).as_posix()
+        path = Path(path)
+        return path.relative_to(self.root).as_posix() if path.is_relative_to(self.root) else QUICK_KEY
 
     def size_of(self, path) -> float:
-        return self.sizes.get(self.key(path), 0.25)
+        """Last width used, in points."""
+        w = self.sizes.get(self.key(path), 0.25)
+        return w * core.A4[0] if w <= 1 else w  # older versions saved a fraction of the page width
 
-    def remember_size(self, stamp):
-        self.sizes[self.key(stamp.path)] = round(stamp.w, 4)
+    def remember_size(self, path, width_pt):
+        self.sizes[self.key(path)] = round(width_pt, 1)
         self.sizes_file.write_text(json.dumps(self.sizes, indent=1), "utf-8")
 
 
 class PageView(QWidget):
-    """Page preview with hand-placed stamps drawn on top: drag to move, handle to resize."""
+    """Page preview with hand-placed stamps drawn on top: drag to move, handles to resize and rotate."""
 
     files_dropped = Signal(list)
+    quick_stamp = Signal(list, float, float)  # image files Ctrl-dropped on the page, drop point
     stamp_dropped = Signal(float, float)  # drop point as fractions of the page
     stamp_resized = Signal(object)
-    HANDLE = 14
+    stamp_rotated = Signal(object)
+    HANDLE, ARM = 14, 24  # handle size; how far the rotate handle sits above the stamp
 
     def __init__(self, stamp_source):
         super().__init__()
@@ -300,6 +333,7 @@ class PageView(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMinimumSize(320, 320)
         self.setAccessibleName("Page preview")
+        self.setToolTip("Drop files to add pages · hold Ctrl while dropping a signature photo to stamp it with its background removed")
 
     def show_page(self, pix, page, message=""):
         if page is not self.page:
@@ -328,26 +362,65 @@ class PageView(QWidget):
         h = w * pm.height() / pm.width() if not pm.isNull() else w
         return QRectF(r.x() + st.x * r.width(), r.y() + st.y * r.height(), w, h)
 
+    def turn(self, st) -> QTransform:
+        """Maps the stamp's unrotated frame to the screen."""
+        c = self.stamp_rect(st).center()
+        return QTransform().translate(c.x(), c.y()).rotate(st.angle).translate(-c.x(), -c.y())
+
+    def local(self, st, pos) -> QPointF:
+        return self.turn(st).inverted()[0].map(pos)
+
+    def _dot(self, c) -> QRectF:
+        return QRectF(c.x() - self.HANDLE / 2, c.y() - self.HANDLE / 2, self.HANDLE, self.HANDLE)
+
+    # handle rects are in the stamp's unrotated frame; hit-test them with local()
     def handle_rect(self, st) -> QRectF:
-        c, h = self.stamp_rect(st).bottomRight(), self.HANDLE
-        return QRectF(c.x() - h / 2, c.y() - h / 2, h, h)
+        return self._dot(self.stamp_rect(st).bottomRight())
+
+    def rotate_rect(self, st) -> QRectF:
+        r = self.stamp_rect(st)
+        return self._dot(QPointF(r.center().x(), r.top() - self.ARM))
 
     def stamp_at(self, pos):
-        return next((st for st in reversed(self.page.stamps) if self.stamp_rect(st).contains(pos)), None)
+        return next((st for st in reversed(self.page.stamps) if self.stamp_rect(st).contains(self.local(st, pos))), None)
+
+    def grab_at(self, pos):
+        st = self.selected
+        if st and self.handle_rect(st).contains(self.local(st, pos)):
+            return "resize"
+        if st and self.rotate_rect(st).contains(self.local(st, pos)):
+            return "rotate"
+        return None
 
     # ---------- editing ----------
 
     def place(self, st, x, y, w=None):
-        """Move/resize a stamp, keeping it inside the page."""
+        """Move/resize a stamp, keeping its rotated outline inside the page (as convert.process does)."""
         if w is not None:
             st.w = min(max(w, 0.02), 1.0)
-        height = self.stamp_rect(st).height() / self.page_rect().height()
-        st.x = min(max(x, 0.0), max(0.0, 1 - st.w))
-        st.y = min(max(y, 0.0), max(0.0, 1 - height))
+        r, s = self.page_rect(), self.stamp_rect(st)
+        a = math.radians(st.angle)
+        cos, sin = abs(math.cos(a)), abs(math.sin(a))
+        bw, bh = s.width() * cos + s.height() * sin, s.width() * sin + s.height() * cos
+        cx = min(max(x * r.width() + s.width() / 2, bw / 2), max(bw / 2, r.width() - bw / 2))
+        cy = min(max(y * r.height() + s.height() / 2, bh / 2), max(bh / 2, r.height() - bh / 2))
+        st.x, st.y = (cx - s.width() / 2) / r.width(), (cy - s.height() / 2) / r.height()
         self.update()
 
+    def resize_about_centre(self, st, w):
+        c, r = self.stamp_rect(st).center(), self.page_rect()
+        st.w = min(max(w, 0.02), 1.0)
+        s = self.stamp_rect(st)
+        self.place(st, (c.x() - s.width() / 2 - r.x()) / r.width(), (c.y() - s.height() / 2 - r.y()) / r.height())
+
+    def set_angle(self, st, angle):
+        st.angle = round(angle, 1) % 360
+        self.place(st, st.x, st.y)
+        self.stamp_rotated.emit(st)
+
     def add_stamp(self, path, w, cx=0.5, cy=0.5):
-        st = core.Stamp(path, 0, 0, w)
+        st = core.Stamp(path, 0, 0, min(w, 1.0))  # a remembered width may be wider than a small page
+        w = st.w
         self.page.stamps.append(st)
         height = self.stamp_rect(st).height() / self.page_rect().height()
         self.place(st, cx - w / 2, cy - height / 2)
@@ -363,8 +436,8 @@ class PageView(QWidget):
         if not self.pix or event.button() != Qt.MouseButton.LeftButton:
             return
         pos = event.position()
-        if self.selected and self.handle_rect(self.selected).contains(pos):
-            self.drag = ("resize", None)
+        if grab := self.grab_at(pos):
+            self.drag = (grab, None)
         else:
             self.selected = self.stamp_at(pos)
             self.drag = ("move", pos - self.stamp_rect(self.selected).topLeft()) if self.selected else None
@@ -375,8 +448,9 @@ class PageView(QWidget):
             return
         pos = event.position()
         if not self.drag:
-            if self.selected and self.handle_rect(self.selected).contains(pos):
-                self.setCursor(Qt.CursorShape.SizeFDiagCursor)
+            grab = self.grab_at(pos)
+            if grab:
+                self.setCursor(Qt.CursorShape.SizeFDiagCursor if grab == "resize" else Qt.CursorShape.CrossCursor)
             elif self.stamp_at(pos):
                 self.setCursor(Qt.CursorShape.SizeAllCursor)
             else:
@@ -386,8 +460,17 @@ class PageView(QWidget):
         if self.drag[0] == "move":
             corner = pos - self.drag[1]
             self.place(st, (corner.x() - r.x()) / r.width(), (corner.y() - r.y()) / r.height())
-        else:
-            self.place(st, st.x, st.y, (pos.x() - self.stamp_rect(st).left()) / r.width())
+        elif self.drag[0] == "rotate":
+            d = pos - self.stamp_rect(st).center()
+            angle = math.degrees(math.atan2(d.y(), d.x())) + 90
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                angle = round(angle / 15) * 15
+            self.set_angle(st, angle)
+        else:  # corner handle: the centre stays put, the corner follows the mouse
+            s = self.stamp_rect(st)
+            d = pos - s.center()
+            half_diagonal = math.hypot(s.width(), s.height()) / 2
+            self.resize_about_centre(st, st.w * math.hypot(d.x(), d.y()) / half_diagonal)
 
     def mouseReleaseEvent(self, event):
         if self.drag and self.drag[0] == "resize":
@@ -398,7 +481,7 @@ class PageView(QWidget):
         if not self.selected:
             return super().wheelEvent(event)
         st = self.selected
-        self.place(st, st.x, st.y, st.w * 1.05 ** (event.angleDelta().y() / 120))
+        self.resize_about_centre(st, st.w * 1.05 ** (event.angleDelta().y() / 120))
         self.stamp_resized.emit(st)
 
     def keyPressEvent(self, event):
@@ -408,8 +491,11 @@ class PageView(QWidget):
             dx, dy = moves[event.key()]
             self.place(st, st.x + dx, st.y + dy)
         elif st and event.key() in (Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus):
-            self.place(st, st.x, st.y, st.w * (0.95 if event.key() == Qt.Key.Key_Minus else 1.05))
+            self.resize_about_centre(st, st.w * (0.95 if event.key() == Qt.Key.Key_Minus else 1.05))
             self.stamp_resized.emit(st)
+        elif st and event.key() in (Qt.Key.Key_BracketLeft, Qt.Key.Key_BraceLeft, Qt.Key.Key_BracketRight, Qt.Key.Key_BraceRight):
+            sign = -1 if event.key() in (Qt.Key.Key_BracketLeft, Qt.Key.Key_BraceLeft) else 1
+            self.set_angle(st, st.angle + sign * (15 if step > 0.01 else 1))
         else:
             super().keyPressEvent(event)
 
@@ -435,11 +521,14 @@ class PageView(QWidget):
     def dropEvent(self, event):
         self.hot = False
         self.update()
-        if event.mimeData().hasUrls():
+        r, pos = (self.page_rect(), event.position()) if self.pix else (None, None)
+        at = ((pos.x() - r.x()) / r.width(), (pos.y() - r.y()) / r.height()) if r else (0.5, 0.5)
+        if event.mimeData().hasUrls() and self.pix and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.quick_stamp.emit(dropped_files(event), *at)
+        elif event.mimeData().hasUrls():
             self.files_dropped.emit(dropped_files(event))
         else:
-            r, pos = self.page_rect(), event.position()
-            self.stamp_dropped.emit((pos.x() - r.x()) / r.width(), (pos.y() - r.y()) / r.height())
+            self.stamp_dropped.emit(*at)
         event.acceptProposedAction()
 
     # ---------- painting ----------
@@ -466,17 +555,24 @@ class PageView(QWidget):
         p.drawPixmap(r, self.pix, QRectF(self.pix.rect()))
         for st in self.page.stamps:
             sr, pm = self.stamp_rect(st), self.stamp_pixmap(st.path)
+            p.setTransform(self.turn(st))
             if pm.isNull():
                 p.fillRect(sr, QColor(220, 60, 60, 120))  # image file went missing
             else:
                 p.drawPixmap(sr, pm, QRectF(pm.rect()))
         if self.selected:
+            st = self.selected
+            sr = self.stamp_rect(st)
+            p.setTransform(self.turn(st))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(accent, 1.5, Qt.PenStyle.DashLine))
-            p.drawRect(self.stamp_rect(self.selected))
+            p.drawRect(sr)
+            p.drawLine(QPointF(sr.center().x(), sr.top()), self.rotate_rect(st).center())
             p.setPen(QPen(QColor("white"), 1.5))
             p.setBrush(accent)
-            p.drawEllipse(self.handle_rect(self.selected))
+            p.drawEllipse(self.handle_rect(st))
+            p.drawEllipse(self.rotate_rect(st))
+        p.resetTransform()
         if self.hot:
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(accent, 3))
@@ -504,8 +600,11 @@ class MainWindow(QMainWindow):
         self.library.place.connect(self.place_stamp)
         self.view = PageView(self.library.stamps)
         self.view.files_dropped.connect(self.add_files)
-        self.view.stamp_resized.connect(self.library.remember_size)
+        self.page_pt = core.A4[0]  # width of the previewed page in the saved PDF, in points
+        self.view.stamp_resized.connect(lambda st: self.library.remember_size(st.path, st.w * self.page_pt))
+        self.view.stamp_rotated.connect(lambda st: self.statusBar().showMessage(f"Stamp angle: {st.angle:g}°"))
         self.view.stamp_dropped.connect(self.drop_stamp)
+        self.view.quick_stamp.connect(self.quick_stamp)
 
         splitter = QSplitter()
         splitter.addWidget(self.pages)
@@ -788,13 +887,29 @@ class MainWindow(QMainWindow):
         if not self.view.pix:
             self.statusBar().showMessage("Add a document first, then place the stamp on a page.")
             return
-        self.view.add_stamp(path, self.library.size_of(path), cx, cy)
+        self.view.add_stamp(path, self.library.size_of(path) / self.page_pt, cx, cy)
         self.statusBar().showMessage(STAMP_HINT)
 
     def drop_stamp(self, cx, cy):
         item = self.library.stamps.currentItem()
         if item:
             self.place_stamp(item.data(Qt.ItemDataRole.UserRole), cx, cy)
+
+    def quick_stamp(self, files, cx, cy):
+        """Stamp a signature photo straight onto the page, paper removed, without adding it to the library."""
+        images = [f for f in files if Path(f).suffix.lower() in core.IMAGE_EXT]
+        if not images:
+            self.statusBar().showMessage("Ctrl+drop needs an image file, e.g. a photo of a signature.")
+            return
+        for f in images:
+            out = core.scratch_dir() / f"{Path(f).stem}.png"
+            try:
+                with Image.open(f) as im:
+                    core.remove_background(im).save(out)
+            except Exception as e:
+                QMessageBox.warning(self, "PDF Maker", f"Could not use {Path(f).name} as a stamp:\n{e}")
+                continue
+            self.place_stamp(str(out), cx, cy)
 
     def choose_stamp(self):
         path, _ = QFileDialog.getOpenFileName(self, "Choose stamp image", str(self.library.folder()), IMAGE_FILTER)
@@ -818,7 +933,9 @@ class MainWindow(QMainWindow):
             key = (page.path, page.index, page.rotation)
             if key != self.base_key:
                 self.base, self.base_key = core.render(page, PREVIEW_DPI), key
-            pix = to_pixmap(core.process(self.base, self.settings()))
+            img = core.process(self.base, self.settings())
+            pix = to_pixmap(img)
+            self.page_pt = core.page_box(page, img.width * 72 / PREVIEW_DPI, img.height * 72 / PREVIEW_DPI)[2].width
         except Exception as e:
             self.view.show_page(None, None, f"Cannot preview this page:\n{e}")
             return
