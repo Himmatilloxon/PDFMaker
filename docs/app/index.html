@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PDF Maker</title>
+<meta name="description" content="Flatten PDFs, photos and Word files into an image-only PDF, and sign them with your stamps. Works on your phone; files stay on your device.">
+<meta name="theme-color" content="#12141a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root {
+    --bg: #12141a; --panel: #191c24; --card: #20242e; --line: #2e3442;
+    --text: #e9ebf2; --muted: #98a1b3; --accent: #7c5cff; --accent-hi: #9a82ff; --danger: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text);
+    font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; min-height: 100vh; max-width: 900px; margin: 0 auto; padding-bottom: env(safe-area-inset-bottom); }
+  button, select, label.button { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line);
+    border-radius: 10px; padding: 10px 14px; min-height: 44px; cursor: pointer; }
+  button:hover, label.button:hover { border-color: var(--accent); }
+  button:focus-visible, select:focus-visible, label.button:focus-within, input:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 2px; }
+  button:disabled { opacity: .4; cursor: default; }
+  .primary { background: var(--accent); border-color: var(--accent); color: white; font-weight: 600; }
+  .primary:hover { background: var(--accent-hi); }
+  label.button input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; padding-top: max(10px, env(safe-area-inset-top));
+    background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 17px; margin: 0 auto 0 4px; }
+  #strip { display: flex; gap: 8px; overflow-x: auto; padding: 10px 12px; background: var(--panel); border-bottom: 1px solid var(--line); min-height: 98px; }
+  #strip:empty::before { content: "No pages yet"; color: var(--muted); align-self: center; }
+  #strip button { padding: 3px; min-height: 0; flex: none; border-radius: 8px; }
+  #strip button[aria-current="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+  #strip img { display: block; height: 72px; width: auto; border-radius: 5px; background: white; }
+  .bar { display: flex; gap: 6px; padding: 8px 12px; flex-wrap: wrap; align-items: center; }
+  .bar[hidden] { display: none; }
+  #stampbar { background: #2b2552; border-top: 1px solid var(--accent); }
+  #stampbar input[type=range] { flex: 1; min-width: 120px; accent-color: var(--accent); }
+  #angle { min-width: 48px; text-align: right; color: var(--muted); }
+  #view-wrap { position: relative; flex: 1; min-height: 58vh; }
+  #view { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  #empty { position: absolute; inset: 16px; display: grid; place-items: center; text-align: center; color: var(--muted);
+    border: 2px dashed var(--line); border-radius: 16px; padding: 16px; }
+  #empty[hidden] { display: none; }
+  #empty.hot { border-color: var(--accent-hi); color: var(--text); }
+  #status { padding: 6px 12px; min-height: 30px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); background: var(--panel); }
+  details { background: var(--panel); border-top: 1px solid var(--line); }
+  summary { padding: 12px; cursor: pointer; font-weight: 600; color: var(--muted); }
+  .sheet { padding: 0 12px 12px; display: grid; gap: 10px; }
+  #library { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+  #library:empty::before { content: "No stamps yet. Add a photo of your signature or seal."; color: var(--muted); grid-column: 1 / -1; }
+  .tile { position: relative; }
+  .tile > button:first-child { width: 100%; padding: 4px; display: grid; gap: 2px; justify-items: center; font-size: 12px; }
+  .tile img { width: 100%; height: 56px; object-fit: contain; background: white; border-radius: 6px; }
+  .tile span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tile .x { position: absolute; top: -6px; right: -6px; min-height: 0; width: 26px; height: 26px; padding: 0; border-radius: 13px; font-size: 13px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .row label { display: flex; gap: 8px; align-items: center; }
+  .muted { color: var(--muted); font-size: 13px; margin: 0; }
+  #word { background: #2b2552; border: 1px solid var(--accent); border-radius: 12px; margin: 8px 12px; padding: 12px; display: grid; gap: 8px; }
+  #word[hidden] { display: none; }
+  #word p { margin: 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>PDF Maker</h1>
+  <label class="button">＋ Add files
+    <input id="files" type="file" multiple
+      accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.gif,.doc,.docx,.rtf,.odt,application/pdf,image/*">
+  </label>
+  <button id="share" hidden>Share</button>
+  <button id="save" class="primary" disabled>Save PDF</button>
+</header>
+<div id="strip" aria-label="Pages"></div>
+<section id="word" hidden aria-live="polite">
+  <p id="word-text"></p>
+  <div class="row">
+    <button id="word-go" class="primary">Continue with Google</button>
+    <button id="word-skip">Skip</button>
+  </div>
+  <p class="muted">The file is copied to your Google Drive, turned into a PDF, and deleted from Drive straight away.
+    No Google account? Open it in the Word app, choose ⋯ → Print → Save as PDF, then add the PDF here.</p>
+</section>
+<div id="view-wrap">
+  <canvas id="view" tabindex="0" aria-label="Page preview. Drag a stamp to move it, the corner handle to resize, the top handle to rotate."></canvas>
+  <div id="empty">Add PDFs, photos or Word files<br>to make one flattened PDF.<br><br>Everything stays on your device.</div>
+</div>
+<div id="pagebar" class="bar" hidden>
+  <button id="left" aria-label="Move page earlier">◀</button>
+  <button id="right" aria-label="Move page later">▶</button>
+  <button id="rotate">⟳ Rotate</button>
+  <button id="delete-page">Delete page</button>
+</div>
+<div id="stampbar" class="bar" hidden>
+  <label for="angle-slider">Angle</label>
+  <input id="angle-slider" type="range" min="-180" max="180" step="1" value="0">
+  <span id="angle">0°</span>
+  <button id="delete-stamp">Remove stamp</button>
+</div>
+<div id="side">
+  <details open>
+    <summary>Stamps and signatures</summary>
+    <div class="sheet">
+      <div id="library"></div>
+      <div class="row">
+        <label class="button">＋ Add stamp
+          <input id="stamp-file" type="file" accept="image/*">
+        </label>
+        <label><input id="clean" type="checkbox" checked> Remove paper background</label>
+      </div>
+      <p class="muted">Tap a stamp to put it on the page. Each one remembers its real size, so it fits any paper size.</p>
+    </div>
+  </details>
+  <details>
+    <summary>Output</summary>
+    <div class="sheet">
+      <label class="row">Quality
+        <select id="quality">
+          <option value="150,0.75">Small file (150 DPI)</option>
+          <option value="200,0.88" selected>Balanced (200 DPI)</option>
+          <option value="300,0.95">High quality (300 DPI)</option>
+        </select>
+      </label>
+      <label class="row">Colour
+        <select id="mode">
+          <option value="color">Colour</option>
+          <option value="gray">Grayscale</option>
+          <option value="bw">Black and white</option>
+        </select>
+      </label>
+      <p class="muted">Every page becomes a picture: text cannot be selected, copied or edited. Stamps keep their colours.</p>
+    </div>
+  </details>
+</div>
+<div id="status" role="status" aria-live="polite"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
